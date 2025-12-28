@@ -22,10 +22,8 @@ var/**
 .credentials/**
 *.png
 *.log
-*.txt
 *.db3
 *.sqlite
-*.sh
 *.json
 *.html
 *.csv
@@ -33,3 +31,12 @@ var/**
 # temp
 pkg/**
 bak/**
+summary/**
+
+# Game specific
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Exclude run script from gitignore
+!run_game.sh
