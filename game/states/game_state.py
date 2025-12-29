@@ -1,5 +1,5 @@
 """
-Game state - Main gameplay screen
+Game state - Main gameplay screen with combat system
 """
 
 import pygame
@@ -9,17 +9,26 @@ from game.ui.components import Button, HeroPanel, TurnPanel
 from game.constants import (
     WHITE, BLACK, SCREEN_WIDTH, SCREEN_HEIGHT,
     PANEL_WIDTH, PANEL_PADDING, BUTTON_WIDTH, BUTTON_HEIGHT,
-    STATE_GAME_OVER, TURN_AI
+    STATE_GAME_OVER, TURN_AI, TURN_PLAYER
 )
+from game.combat.hex_grid import HexGrid, HexCell
+from game.combat.combat_manager import CombatManager
+from game.combat.ai import SimpleAI
+from game.entities.unit import create_warrior, create_archer, create_knight, UnitType
 
 
 class GamePlayState(GameState):
-    """Main gameplay state"""
+    """Main gameplay state with combat"""
     
     def __init__(self, state_manager):
         super().__init__(state_manager)
         self.turn_system = TurnSystem()
         self.turn_system.register_listener(self)
+        
+        # Combat system
+        self.hex_grid = None
+        self.combat_manager = None
+        self.ai = None
         
         # UI components
         self.hero_panel = None
@@ -27,11 +36,17 @@ class GamePlayState(GameState):
         self.end_turn_button = None
         self.menu_button = None
         
+        # Interaction state
+        self.hovered_cell = None
+        self.show_movement_range = False
+        self.show_attack_range = False
+        
         # AI timer
         self.ai_turn_timer = 0
-        self.ai_turn_delay = 1.5  # seconds
+        self.ai_turn_delay = 1.0  # seconds
         
         self._create_ui()
+        self._setup_combat()
     
     def _create_ui(self):
         """Create UI components"""
@@ -71,9 +86,61 @@ class GamePlayState(GameState):
             self._on_back_to_menu
         )
     
+    def _setup_combat(self):
+        """Setup combat system"""
+        # Calculate game area
+        game_area_x = PANEL_WIDTH + PANEL_PADDING * 2
+        game_area_y = PANEL_PADDING + BUTTON_HEIGHT + 20
+        game_area_width = SCREEN_WIDTH - PANEL_WIDTH * 2 - PANEL_PADDING * 4
+        game_area_height = SCREEN_HEIGHT - PANEL_PADDING * 2 - BUTTON_HEIGHT - 20
+        
+        # Create hex grid
+        hex_size = 30
+        grid_width = 10
+        grid_height = 8
+        
+        # Center the grid in game area
+        grid_pixel_width = grid_width * hex_size * 1.73 * 1.5
+        grid_pixel_height = grid_height * hex_size * 1.5
+        offset_x = game_area_x + (game_area_width - grid_pixel_width) // 2 + 100
+        offset_y = game_area_y + (game_area_height - grid_pixel_height) // 2 + 80
+        
+        self.hex_grid = HexGrid(grid_width, grid_height, hex_size, offset_x, offset_y)
+        self.combat_manager = CombatManager(self.hex_grid)
+        self.ai = SimpleAI(self.combat_manager)
+        
+        # Add initial units
+        self._spawn_units()
+    
+    def _spawn_units(self):
+        """Spawn initial units on the battlefield"""
+        # Player units (left side)
+        player_units = [
+            (create_warrior(UnitType.PLAYER), HexCell(0, 2)),
+            (create_archer(UnitType.PLAYER), HexCell(1, 3)),
+            (create_knight(UnitType.PLAYER), HexCell(0, 4)),
+        ]
+        
+        for unit, cell in player_units:
+            self.combat_manager.add_unit(unit, cell)
+        
+        # Enemy units (right side)
+        enemy_units = [
+            (create_warrior(UnitType.ENEMY), HexCell(8, 2)),
+            (create_archer(UnitType.ENEMY), HexCell(7, 3)),
+            (create_knight(UnitType.ENEMY), HexCell(8, 4)),
+        ]
+        
+        for unit, cell in enemy_units:
+            self.combat_manager.add_unit(unit, cell)
+    
     def _on_end_turn(self):
         """End turn callback"""
         if self.turn_system.is_player_turn():
+            # Reset player units
+            self.combat_manager.reset_player_units_turn()
+            self.combat_manager.deselect_unit()
+            
             self.turn_system.next_turn()
             self.ai_turn_timer = 0
     
@@ -86,6 +153,10 @@ class GamePlayState(GameState):
         """Callback when turn changes"""
         self.turn_panel.update_turn(self.turn_system.get_turn_info())
         print(f"Turn changed to: {turn_type}, Turn #{turn_number}")
+        
+        if turn_type == TURN_AI:
+            # Reset enemy units at start of AI turn
+            self.combat_manager.reset_enemy_units_turn()
     
     def on_enter(self):
         """Called when entering game state"""
@@ -93,6 +164,9 @@ class GamePlayState(GameState):
         self.turn_system.reset()
         self.ai_turn_timer = 0
         self.turn_panel.update_turn(self.turn_system.get_turn_info())
+        
+        # Reset combat
+        self._setup_combat()
     
     def on_exit(self):
         """Called when exiting game state"""
@@ -100,23 +174,82 @@ class GamePlayState(GameState):
     
     def handle_event(self, event):
         """Handle input events"""
+        # Handle UI buttons
         self.end_turn_button.handle_event(event)
         self.menu_button.handle_event(event)
         
-        # Test: Space to end turn
+        # Only handle game events during player turn
+        if not self.turn_system.is_player_turn():
+            return
+        
+        # Mouse motion - highlight hex
+        if event.type == pygame.MOUSEMOTION:
+            self.hovered_cell = self.hex_grid.pixel_to_hex(event.pos[0], event.pos[1])
+        
+        # Mouse click - select unit or move/attack
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:  # Left click
+            clicked_cell = self.hex_grid.pixel_to_hex(event.pos[0], event.pos[1])
+            
+            if not self.hex_grid.is_valid_cell(clicked_cell):
+                return
+            
+            selected = self.combat_manager.selected_unit
+            clicked_unit = self.combat_manager.get_unit_at(clicked_cell)
+            
+            if selected is None:
+                # No unit selected, try to select one
+                if clicked_unit and clicked_unit.unit_type == UnitType.PLAYER:
+                    self.combat_manager.select_unit(clicked_cell)
+            else:
+                # Unit is selected
+                if clicked_unit == selected:
+                    # Clicked same unit, deselect
+                    self.combat_manager.deselect_unit()
+                elif clicked_unit and clicked_unit.unit_type == UnitType.PLAYER:
+                    # Clicked another player unit, select it
+                    self.combat_manager.select_unit(clicked_cell)
+                elif clicked_unit and clicked_unit.unit_type == UnitType.ENEMY:
+                    # Clicked enemy, try to attack
+                    if self.combat_manager.can_attack(selected, clicked_cell):
+                        result = self.combat_manager.execute_attack(selected, clicked_cell)
+                        if result and result.defender_killed:
+                            self._check_battle_over()
+                else:
+                    # Clicked empty cell, try to move
+                    if self.combat_manager.can_move_to(selected, clicked_cell):
+                        self.combat_manager.move_unit(selected, clicked_cell)
+        
+        # Right click - deselect
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:  # Right click
+            self.combat_manager.deselect_unit()
+        
+        # Keyboard shortcuts
         if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_SPACE and self.turn_system.is_player_turn():
+            if event.key == pygame.K_SPACE:
                 self._on_end_turn()
+            elif event.key == pygame.K_ESCAPE:
+                self.combat_manager.deselect_unit()
     
     def update(self, dt):
         """Update game logic"""
-        # AI turn auto-advance
+        # AI turn
         if self.turn_system.is_ai_turn():
             self.ai_turn_timer += dt
             if self.ai_turn_timer >= self.ai_turn_delay:
+                print("AI executing turn...")
+                self.ai.execute_turn()
+                self._check_battle_over()
+                
                 print("AI turn completed")
                 self.turn_system.next_turn()
                 self.ai_turn_timer = 0
+    
+    def _check_battle_over(self):
+        """Check if battle is over"""
+        is_over, winner = self.combat_manager.is_battle_over()
+        if is_over:
+            print(f"Battle over! Winner: {winner}")
+            # TODO: Transition to game over state
     
     def render(self, screen):
         """Render game"""
@@ -131,26 +264,60 @@ class GamePlayState(GameState):
             self.end_turn_button.render(screen)
         self.menu_button.render(screen)
         
-        # Render game area (placeholder)
-        game_area_x = PANEL_WIDTH + PANEL_PADDING * 2
-        game_area_y = PANEL_PADDING + BUTTON_HEIGHT + 20
-        game_area_width = SCREEN_WIDTH - PANEL_WIDTH * 2 - PANEL_PADDING * 4
-        game_area_height = SCREEN_HEIGHT - PANEL_PADDING * 2 - BUTTON_HEIGHT - 20
+        # Render combat area
+        self._render_combat(screen)
         
-        from game.constants import DARK_GRAY
-        pygame.draw.rect(screen, DARK_GRAY, 
-                        (game_area_x, game_area_y, game_area_width, game_area_height))
-        pygame.draw.rect(screen, WHITE, 
-                        (game_area_x, game_area_y, game_area_width, game_area_height), 2)
+        # Render combat log
+        self._render_combat_log(screen)
+    
+    def _render_combat(self, screen):
+        """Render the combat grid and units"""
+        # Highlight ranges for selected unit
+        selected = self.combat_manager.selected_unit
+        highlighted_cells = []
         
-        # Placeholder text
-        font = pygame.font.Font(None, 48)
-        text = font.render("Game Board Area", True, WHITE)
-        text_rect = text.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2))
-        screen.blit(text, text_rect)
+        if selected and self.turn_system.is_player_turn():
+            # Show movement range
+            if selected.can_move():
+                movement_range = self.combat_manager.get_movement_range(selected)
+                for cell in movement_range:
+                    highlighted_cells.append((cell, (100, 255, 100, 80)))  # Green
+            
+            # Show attack range
+            if selected.can_attack():
+                attack_range = self.combat_manager.get_attack_range(selected)
+                for cell in attack_range:
+                    # Check if there's an enemy here
+                    unit = self.combat_manager.get_unit_at(cell)
+                    if unit and unit.unit_type == UnitType.ENEMY:
+                        highlighted_cells.append((cell, (255, 100, 100, 120)))  # Red
+                    else:
+                        highlighted_cells.append((cell, (255, 255, 100, 80)))  # Yellow
         
-        # Instructions
-        inst_font = pygame.font.Font(None, 24)
-        inst_text = inst_font.render("Press SPACE or 'End Turn' button to end your turn", True, WHITE)
-        inst_rect = inst_text.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 + 50))
-        screen.blit(inst_text, inst_rect)
+        # Highlight hovered cell
+        if self.hovered_cell and self.hex_grid.is_valid_cell(self.hovered_cell):
+            highlighted_cells.append((self.hovered_cell, (200, 200, 255, 60)))  # Light blue
+        
+        # Render grid
+        self.hex_grid.render(screen)
+        
+        # Render highlights
+        for cell, color in highlighted_cells:
+            self.hex_grid.render_cell(screen, cell, color[:3], color[3])
+        
+        # Render units
+        for unit in self.combat_manager.units:
+            is_selected = (unit == selected)
+            unit.render(screen, self.hex_grid, is_selected)
+    
+    def _render_combat_log(self, screen):
+        """Render combat log messages"""
+        log_x = SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING
+        log_y = PANEL_PADDING + BUTTON_HEIGHT + 20
+        
+        font = pygame.font.Font(None, 20)
+        recent_messages = self.combat_manager.get_recent_log(5)
+        
+        for i, message in enumerate(recent_messages):
+            text = font.render(message, True, WHITE)
+            screen.blit(text, (log_x, log_y + i * 25))
