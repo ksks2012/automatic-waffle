@@ -5,7 +5,7 @@ Game state - Main gameplay screen with combat system
 import pygame
 from game.core.state_manager import GameState
 from game.core.turn_system import TurnSystem
-from game.ui.components import Button, HeroPanel, TurnPanel
+from game.ui.components import Button, HeroPanel, TurnPanel, UnitInfoPanel, CombatLogPanel
 from game.constants import (
     WHITE, BLACK, SCREEN_WIDTH, SCREEN_HEIGHT,
     PANEL_WIDTH, PANEL_PADDING, BUTTON_WIDTH, BUTTON_HEIGHT,
@@ -33,6 +33,8 @@ class GamePlayState(GameState):
         # UI components
         self.hero_panel = None
         self.turn_panel = None
+        self.unit_info_panel = None
+        self.combat_log_panel = None
         self.end_turn_button = None
         self.menu_button = None
         
@@ -58,17 +60,35 @@ class GamePlayState(GameState):
             250
         )
         
-        # Turn panel (left side, below hero panel)
+        # Turn panel (top center)
+        turn_panel_width = 300
         self.turn_panel = TurnPanel(
+            (SCREEN_WIDTH - turn_panel_width) // 2,
             PANEL_PADDING,
-            PANEL_PADDING * 2 + 250,
-            PANEL_WIDTH,
-            200
+            turn_panel_width,
+            150
         )
         
-        # End turn button
-        self.end_turn_button = Button(
+        # Unit info panel (right side)
+        self.unit_info_panel = UnitInfoPanel(
+            SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING,
             PANEL_PADDING,
+            PANEL_WIDTH,
+            400
+        )
+        
+        # Combat log panel (bottom left)
+        combat_log_height = 180
+        self.combat_log_panel = CombatLogPanel(
+            PANEL_PADDING,
+            SCREEN_HEIGHT - combat_log_height - PANEL_PADDING,
+            PANEL_WIDTH + 150,
+            combat_log_height
+        )
+        
+        # End turn button (bottom right)
+        self.end_turn_button = Button(
+            SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING,
             SCREEN_HEIGHT - PANEL_PADDING - BUTTON_HEIGHT,
             PANEL_WIDTH,
             BUTTON_HEIGHT,
@@ -76,10 +96,10 @@ class GamePlayState(GameState):
             self._on_end_turn
         )
         
-        # Menu button
+        # Menu button (top right, below unit info)
         self.menu_button = Button(
             SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING,
-            PANEL_PADDING,
+            PANEL_PADDING + 410,
             PANEL_WIDTH,
             BUTTON_HEIGHT,
             "Back to Menu",
@@ -140,6 +160,7 @@ class GamePlayState(GameState):
             # Reset player units
             self.combat_manager.reset_player_units_turn()
             self.combat_manager.deselect_unit()
+            self.unit_info_panel.clear()
             
             self.turn_system.next_turn()
             self.ai_turn_timer = 0
@@ -186,6 +207,24 @@ class GamePlayState(GameState):
         if event.type == pygame.MOUSEMOTION:
             self.hovered_cell = self.hex_grid.pixel_to_hex(event.pos[0], event.pos[1])
         
+        # Right click - view enemy unit info or deselect
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:  # Right click
+            clicked_cell = self.hex_grid.pixel_to_hex(event.pos[0], event.pos[1])
+            
+            if self.hex_grid.is_valid_cell(clicked_cell):
+                clicked_unit = self.combat_manager.get_unit_at(clicked_cell)
+                
+                # If right-clicking on enemy, show info without selecting
+                if clicked_unit and clicked_unit.unit_type == UnitType.ENEMY:
+                    self.unit_info_panel.update_unit(clicked_unit)
+                else:
+                    # Otherwise deselect
+                    self.combat_manager.deselect_unit()
+                    self.unit_info_panel.clear()
+            else:
+                self.combat_manager.deselect_unit()
+                self.unit_info_panel.clear()
+        
         # Mouse click - select unit or move/attack
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:  # Left click
             clicked_cell = self.hex_grid.pixel_to_hex(event.pos[0], event.pos[1])
@@ -200,28 +239,36 @@ class GamePlayState(GameState):
                 # No unit selected, try to select one
                 if clicked_unit and clicked_unit.unit_type == UnitType.PLAYER:
                     self.combat_manager.select_unit(clicked_cell)
+                    self.unit_info_panel.update_unit(clicked_unit)
+                elif clicked_unit and clicked_unit.unit_type == UnitType.ENEMY:
+                    # Shift+Click on enemy to view info without selecting
+                    keys = pygame.key.get_pressed()
+                    if keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]:
+                        self.unit_info_panel.update_unit(clicked_unit)
             else:
                 # Unit is selected
                 if clicked_unit == selected:
                     # Clicked same unit, deselect
                     self.combat_manager.deselect_unit()
+                    self.unit_info_panel.clear()
                 elif clicked_unit and clicked_unit.unit_type == UnitType.PLAYER:
                     # Clicked another player unit, select it
                     self.combat_manager.select_unit(clicked_cell)
+                    self.unit_info_panel.update_unit(clicked_unit)
                 elif clicked_unit and clicked_unit.unit_type == UnitType.ENEMY:
                     # Clicked enemy, try to attack
                     if self.combat_manager.can_attack(selected, clicked_cell):
                         result = self.combat_manager.execute_attack(selected, clicked_cell)
                         if result and result.defender_killed:
                             self._check_battle_over()
+                        # Update unit info after attack
+                        self.unit_info_panel.update_unit(selected)
                 else:
                     # Clicked empty cell, try to move
                     if self.combat_manager.can_move_to(selected, clicked_cell):
                         self.combat_manager.move_unit(selected, clicked_cell)
-        
-        # Right click - deselect
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:  # Right click
-            self.combat_manager.deselect_unit()
+                        # Update unit info after move
+                        self.unit_info_panel.update_unit(selected)
         
         # Keyboard shortcuts
         if event.type == pygame.KEYDOWN:
@@ -229,9 +276,14 @@ class GamePlayState(GameState):
                 self._on_end_turn()
             elif event.key == pygame.K_ESCAPE:
                 self.combat_manager.deselect_unit()
+                self.unit_info_panel.clear()
     
     def update(self, dt):
         """Update game logic"""
+        # Update combat log panel
+        recent_messages = self.combat_manager.get_recent_log(6)
+        self.combat_log_panel.update_messages(recent_messages)
+        
         # AI turn
         if self.turn_system.is_ai_turn():
             self.ai_turn_timer += dt
@@ -255,20 +307,19 @@ class GamePlayState(GameState):
         """Render game"""
         screen.fill(BLACK)
         
-        # Render panels
+        # Render combat area first (background)
+        self._render_combat(screen)
+        
+        # Render UI panels on top
         self.hero_panel.render(screen)
         self.turn_panel.render(screen)
+        self.unit_info_panel.render(screen)
+        self.combat_log_panel.render(screen)
         
         # Render buttons
         if self.turn_system.is_player_turn():
             self.end_turn_button.render(screen)
         self.menu_button.render(screen)
-        
-        # Render combat area
-        self._render_combat(screen)
-        
-        # Render combat log
-        self._render_combat_log(screen)
     
     def _render_combat(self, screen):
         """Render the combat grid and units"""
@@ -309,15 +360,3 @@ class GamePlayState(GameState):
         for unit in self.combat_manager.units:
             is_selected = (unit == selected)
             unit.render(screen, self.hex_grid, is_selected)
-    
-    def _render_combat_log(self, screen):
-        """Render combat log messages"""
-        log_x = SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING
-        log_y = PANEL_PADDING + BUTTON_HEIGHT + 20
-        
-        font = pygame.font.Font(None, 20)
-        recent_messages = self.combat_manager.get_recent_log(5)
-        
-        for i, message in enumerate(recent_messages):
-            text = font.render(message, True, WHITE)
-            screen.blit(text, (log_x, log_y + i * 25))
