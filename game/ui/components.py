@@ -143,3 +143,100 @@ class TurnPanel(Panel):
         y += self.render_text(screen, f"Turn #: {self.turn_info['turn_number']}", x, y)
         y += 5
         y += self.render_text(screen, f"Actions: {self.turn_info['actions_remaining']}", x, y)
+
+
+class UnitInfoPanel(Panel):
+    """Panel displaying selected unit information"""
+    
+    def __init__(self, x, y, width, height):
+        from game.constants import PANEL_BG
+        super().__init__(x, y, width, height, PANEL_BG)
+        self.unit = None
+    
+    def update_unit(self, unit):
+        """Update displayed unit"""
+        self.unit = unit
+    
+    def clear(self):
+        """Clear unit display"""
+        self.unit = None
+    
+    def render(self, screen):
+        """Render unit info panel"""
+        super().render(screen)
+        
+        padding = 20
+        x = self.rect.x + padding
+        y = self.rect.y + padding
+        
+        # Title
+        y += self.render_text(screen, "UNIT INFO", x, y, self.title_font)
+        y += 10
+        
+        if self.unit:
+            from game.constants import BLUE, RED
+            from game.entities.unit import UnitType
+            color = BLUE if self.unit.unit_type == UnitType.PLAYER else RED
+            
+            # Unit info
+            y += self.render_text(screen, f"Name: {self.unit.name}", x, y, color=color)
+            y += 5
+            y += self.render_text(screen, f"Type: {self.unit.unit_type.upper()}", x, y)
+            y += 5
+            y += self.render_text(screen, f"HP: {self.unit.hp}/{self.unit.max_hp}", x, y)
+            y += 10
+            
+            # Stats
+            y += self.render_text(screen, "--- Stats ---", x, y)
+            y += 5
+            y += self.render_text(screen, f"Attack: {self.unit.attack}", x, y)
+            y += 5
+            y += self.render_text(screen, f"Defense: {self.unit.defense}", x, y)
+            y += 5
+            y += self.render_text(screen, f"Movement: {self.unit.movement}", x, y)
+            y += 5
+            y += self.render_text(screen, f"Range: {self.unit.attack_range}", x, y)
+            y += 10
+            
+            # Status
+            y += self.render_text(screen, "--- Status ---", x, y)
+            y += 5
+            moved_status = "Yes" if self.unit.has_moved else "No"
+            attacked_status = "Yes" if self.unit.has_attacked else "No"
+            y += self.render_text(screen, f"Moved: {moved_status}", x, y)
+            y += 5
+            y += self.render_text(screen, f"Attacked: {attacked_status}", x, y)
+        else:
+            y += self.render_text(screen, "No unit selected", x, y)
+
+
+class CombatLogPanel(Panel):
+    """Panel displaying combat log messages"""
+    
+    def __init__(self, x, y, width, height):
+        from game.constants import PANEL_BG
+        super().__init__(x, y, width, height, PANEL_BG)
+        self.messages = []
+    
+    def update_messages(self, messages):
+        """Update combat log messages"""
+        self.messages = messages
+    
+    def render(self, screen):
+        """Render combat log panel"""
+        super().render(screen)
+        
+        padding = 15
+        x = self.rect.x + padding
+        y = self.rect.y + padding
+        
+        # Title
+        y += self.render_text(screen, "COMBAT LOG", x, y, self.title_font)
+        y += 10
+        
+        # Messages
+        small_font = pygame.font.Font(None, 20)
+        for message in self.messages:
+            if y + 25 <= self.rect.y + self.rect.height - padding:
+                y += self.render_text(screen, message, x, y, small_font)
+                y += 5
