@@ -89,13 +89,13 @@ class HexGrid:
         return cell in self.cells
     
     def hex_to_pixel(self, cell: HexCell) -> Tuple[float, float]:
-        """Convert hex coordinates to pixel coordinates"""
+        """Convert hex coordinates to pixel coordinates (pointy-top orientation)"""
         x = self.hex_size * (self.SQRT3 * cell.q + self.SQRT3/2 * cell.r)
         y = self.hex_size * (3/2 * cell.r)
         return (x + self.offset_x, y + self.offset_y)
     
     def pixel_to_hex(self, x: float, y: float) -> HexCell:
-        """Convert pixel coordinates to hex coordinates"""
+        """Convert pixel coordinates to hex coordinates (pointy-top orientation)"""
         # Adjust for offset
         x -= self.offset_x
         y -= self.offset_y
@@ -127,12 +127,12 @@ class HexGrid:
         return HexCell(rq, rr)
     
     def get_hex_corners(self, cell: HexCell) -> List[Tuple[float, float]]:
-        """Get the 6 corner points of a hex for drawing"""
+        """Get the 6 corner points of a hex for drawing (pointy-top orientation)"""
         center_x, center_y = self.hex_to_pixel(cell)
         corners = []
         
         for i in range(6):
-            angle_deg = 60 * i
+            angle_deg = 60 * i + 30  # Pointy-top orientation (30 degree offset)
             angle_rad = math.pi / 180 * angle_deg
             corner_x = center_x + self.hex_size * math.cos(angle_rad)
             corner_y = center_y + self.hex_size * math.sin(angle_rad)
