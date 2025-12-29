@@ -1,8 +1,8 @@
 # Game constants and configuration
 
 # Screen settings
-SCREEN_WIDTH = 1280
-SCREEN_HEIGHT = 720
+SCREEN_WIDTH = 1600
+SCREEN_HEIGHT = 900
 FPS = 60
 
 # Colors
