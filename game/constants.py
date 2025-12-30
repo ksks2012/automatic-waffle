@@ -30,6 +30,7 @@ BUTTON_WIDTH = 200
 # Game states
 STATE_MENU = "menu"
 STATE_GAME = "game"
+STATE_MAP = "map"
 STATE_GAME_OVER = "game_over"
 
 # Turn types

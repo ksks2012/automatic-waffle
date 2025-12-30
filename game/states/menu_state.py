@@ -7,7 +7,7 @@ from game.core.state_manager import GameState
 from game.ui.components import Button
 from game.constants import (
     WHITE, SCREEN_WIDTH, SCREEN_HEIGHT,
-    BUTTON_WIDTH, BUTTON_HEIGHT, STATE_GAME
+    BUTTON_WIDTH, BUTTON_HEIGHT, STATE_GAME, STATE_MAP
 )
 
 
@@ -23,29 +23,41 @@ class MenuState(GameState):
     def _create_buttons(self):
         """Create menu buttons"""
         center_x = SCREEN_WIDTH // 2 - BUTTON_WIDTH // 2
-        start_y = SCREEN_HEIGHT // 2
+        start_y = SCREEN_HEIGHT // 2 - 40
         
-        # Start button
+        # Start battle button
         start_btn = Button(
             center_x, start_y,
             BUTTON_WIDTH, BUTTON_HEIGHT,
-            "Start Game",
+            "Start Battle",
             self._on_start_game
+        )
+        
+        # Map button
+        map_btn = Button(
+            center_x, start_y + BUTTON_HEIGHT + 20,
+            BUTTON_WIDTH, BUTTON_HEIGHT,
+            "View Map",
+            self._on_view_map
         )
         
         # Quit button
         quit_btn = Button(
-            center_x, start_y + BUTTON_HEIGHT + 20,
+            center_x, start_y + (BUTTON_HEIGHT + 20) * 2,
             BUTTON_WIDTH, BUTTON_HEIGHT,
             "Quit",
             self._on_quit
         )
         
-        self.buttons = [start_btn, quit_btn]
+        self.buttons = [start_btn, map_btn, quit_btn]
     
     def _on_start_game(self):
         """Start game callback"""
         self.state_manager.change_state(STATE_GAME)
+    
+    def _on_view_map(self):
+        """View map callback"""
+        self.state_manager.change_state(STATE_MAP)
     
     def _on_quit(self):
         """Quit game callback"""
