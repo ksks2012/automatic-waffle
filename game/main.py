@@ -8,10 +8,11 @@ from game.core.state_manager import GameStateManager
 from game.states.menu_state import MenuState
 from game.states.game_state import GamePlayState
 from game.states.map_state import MapState
+from game.states.codex_state import CodexState
 from game.states.game_over_state import GameOverState
 from game.constants import (
     SCREEN_WIDTH, SCREEN_HEIGHT, FPS,
-    STATE_MENU, STATE_GAME, STATE_MAP, STATE_GAME_OVER
+    STATE_MENU, STATE_GAME, STATE_MAP, STATE_CODEX, STATE_GAME_OVER
 )
 
 
@@ -35,6 +36,7 @@ class Game:
         self.state_manager.register_state(STATE_MENU, MenuState(self.state_manager))
         self.state_manager.register_state(STATE_GAME, GamePlayState(self.state_manager))
         self.state_manager.register_state(STATE_MAP, MapState(self.state_manager))
+        self.state_manager.register_state(STATE_CODEX, CodexState(self.state_manager))
         self.state_manager.register_state(STATE_GAME_OVER, GameOverState(self.state_manager))
         
         # Start with menu
