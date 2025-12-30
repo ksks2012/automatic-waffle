@@ -37,6 +37,7 @@ class GamePlayState(GameState):
         self.combat_log_panel = None
         self.end_turn_button = None
         self.quick_win_button = None
+        self.auto_battle_button = None
         self.menu_button = None
         
         # Interaction state
@@ -100,11 +101,21 @@ class GamePlayState(GameState):
         # Quick win button (bottom right, above end turn) - for testing
         self.quick_win_button = Button(
             SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING,
-            SCREEN_HEIGHT - PANEL_PADDING - BUTTON_HEIGHT * 2 - 10,
+            SCREEN_HEIGHT - PANEL_PADDING - BUTTON_HEIGHT * 3 - 20,
             PANEL_WIDTH,
             BUTTON_HEIGHT,
             "Quick Win (Test)",
             self._on_quick_win
+        )
+        
+        # Auto battle button (bottom right, above quick win)
+        self.auto_battle_button = Button(
+            SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING,
+            SCREEN_HEIGHT - PANEL_PADDING - BUTTON_HEIGHT * 2 - 10,
+            PANEL_WIDTH,
+            BUTTON_HEIGHT,
+            "Auto Battle",
+            self._on_auto_battle
         )
         
         # Menu button (top right, below unit info)
@@ -187,6 +198,55 @@ class GamePlayState(GameState):
         # Check battle status
         self._check_battle_over()
     
+    def _on_auto_battle(self):
+        """Auto-battle simulation - calculate winner based on stats"""
+        print("Auto Battle simulation starting...")
+        
+        # Calculate total power for each side
+        player_power = 0
+        enemy_power = 0
+        
+        for unit in self.combat_manager.units:
+            # Power calculation: HP + (ATK * 2) + DEF
+            unit_power = unit.hp + (unit.attack * 2) + unit.defense
+            
+            if unit.unit_type == UnitType.PLAYER:
+                player_power += unit_power
+            else:
+                enemy_power += unit_power
+        
+        print(f"Player power: {player_power}, Enemy power: {enemy_power}")
+        
+        # Add some randomness (±20%)
+        import random
+        player_power_final = int(player_power * random.uniform(0.8, 1.2))
+        enemy_power_final = int(enemy_power * random.uniform(0.8, 1.2))
+        
+        print(f"Final power (with randomness): Player={player_power_final}, Enemy={enemy_power_final}")
+        
+        # Determine winner and apply damage
+        if player_power_final > enemy_power_final:
+            # Player wins - kill all enemies, damage player units proportionally
+            print("✓ Player wins auto-battle!")
+            power_ratio = enemy_power_final / player_power_final
+            
+            for unit in self.combat_manager.units[:]:
+                if unit.unit_type == UnitType.ENEMY:
+                    unit.hp = 0
+                else:
+                    # Reduce player HP based on enemy power
+                    damage = int(unit.max_hp * power_ratio * 0.3)  # Take up to 30% damage
+                    unit.hp = max(1, unit.hp - damage)
+        else:
+            # Enemy wins - player loses
+            print("✗ Enemy wins auto-battle!")
+            for unit in self.combat_manager.units[:]:
+                if unit.unit_type == UnitType.PLAYER:
+                    unit.hp = 0
+        
+        # Check battle status and transition
+        self._check_battle_over()
+    
     def _on_back_to_menu(self):
         """Back to menu callback"""
         from game.constants import STATE_MENU
@@ -220,6 +280,7 @@ class GamePlayState(GameState):
         # Handle UI buttons
         self.end_turn_button.handle_event(event)
         self.quick_win_button.handle_event(event)
+        self.auto_battle_button.handle_event(event)
         self.menu_button.handle_event(event)
         
         # Only handle game events during player turn
@@ -354,6 +415,7 @@ class GamePlayState(GameState):
         if self.turn_system.is_player_turn():
             self.end_turn_button.render(screen)
         self.quick_win_button.render(screen)  # Always visible for testing
+        self.auto_battle_button.render(screen)  # Always visible
         self.menu_button.render(screen)
     
     def _render_combat(self, screen):
