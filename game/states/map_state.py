@@ -43,6 +43,25 @@ class MapState(GameState):
         self.map_offset_x = 100
         self.map_offset_y = 150
         
+        # Camera/drag settings
+        self.camera_offset_x = 0
+        self.camera_offset_y = 0
+        self.is_dragging = False
+        self.drag_start_pos = None
+        self.drag_start_offset = None
+        
+        # Zoom settings
+        self.zoom_scale = 1.0
+        self.min_zoom = 0.5
+        self.max_zoom = 2.0
+        self.zoom_speed = 0.1
+        
+        # Map bounds (calculated after generation)
+        self.map_min_x = 0
+        self.map_max_x = 0
+        self.map_min_y = 0
+        self.map_max_y = 0
+        
         # UI components
         self.progress_panel = None
         self.info_panel = None
@@ -89,6 +108,12 @@ class MapState(GameState):
         # Make only root available at start
         self.root_node.available = True
         self._calculate_node_positions()
+        self._calculate_map_bounds()
+        # Reset camera and center map
+        self.camera_offset_x = 0
+        self.camera_offset_y = 0
+        self.zoom_scale = 1.0
+        self._clamp_camera_offset()  # This will center the map
     
     def _calculate_node_positions(self):
         """Calculate visual positions for all nodes"""
@@ -107,6 +132,69 @@ class MapState(GameState):
             for i, node in enumerate(nodes):
                 node.x = start_x + i * self.node_spacing
                 node.y = y
+    
+    def _calculate_map_bounds(self):
+        """Calculate the bounding box of the map"""
+        if not self.map_generator.nodes:
+            return
+        
+        # Find min/max positions of all nodes
+        self.map_min_x = min(node.x for node in self.map_generator.nodes) - self.node_radius * 2
+        self.map_max_x = max(node.x for node in self.map_generator.nodes) + self.node_radius * 2
+        self.map_min_y = min(node.y for node in self.map_generator.nodes) - self.node_radius * 2
+        self.map_max_y = max(node.y for node in self.map_generator.nodes) + self.node_radius * 2
+    
+    def _clamp_camera_offset(self):
+        """Clamp camera offset to keep map visible"""
+        # Calculate map dimensions with current zoom
+        map_left = self.map_min_x * self.zoom_scale
+        map_right = self.map_max_x * self.zoom_scale
+        map_top = self.map_min_y * self.zoom_scale
+        map_bottom = self.map_max_y * self.zoom_scale
+        
+        # Calculate boundaries considering UI panels
+        ui_top = self.progress_panel.rect.bottom + 20
+        ui_bottom = self.info_panel.rect.top - 20
+        available_height = ui_bottom - ui_top
+        
+        # Screen boundaries
+        screen_left = 50  # Margin from left edge
+        screen_right = SCREEN_WIDTH - 50  # Margin from right edge
+        screen_top = ui_top
+        screen_bottom = ui_bottom
+        
+        # Horizontal bounds - ensure map doesn't go too far left or right
+        # Map's right edge should not go beyond left screen margin
+        min_offset_x = screen_left - map_right
+        # Map's left edge should not go beyond right screen margin
+        max_offset_x = screen_right - map_left
+        
+        # Vertical bounds - ensure map doesn't go too far up or down
+        # Map's bottom edge should not go beyond top UI area
+        min_offset_y = screen_top - map_bottom
+        # Map's top edge should not go beyond bottom UI area
+        max_offset_y = screen_bottom - map_top
+        
+        # If map is smaller than viewport, center it instead
+        map_width = map_right - map_left
+        map_height = map_bottom - map_top
+        viewport_width = screen_right - screen_left
+        
+        if map_width < viewport_width:
+            # Center horizontally
+            center_offset = (viewport_width - map_width) / 2 + screen_left - map_left
+            self.camera_offset_x = center_offset
+        else:
+            # Clamp to bounds
+            self.camera_offset_x = max(min_offset_x, min(max_offset_x, self.camera_offset_x))
+        
+        if map_height < available_height:
+            # Center vertically
+            center_offset = (available_height - map_height) / 2 + screen_top - map_top
+            self.camera_offset_y = center_offset
+        else:
+            # Clamp to bounds
+            self.camera_offset_y = max(min_offset_y, min(max_offset_y, self.camera_offset_y))
     
     def _on_back_to_menu(self):
         """Back to menu callback"""
@@ -150,33 +238,102 @@ class MapState(GameState):
         """Handle input events"""
         self.menu_button.handle_event(event)
         
-        # Mouse motion - highlight nodes
-        if event.type == pygame.MOUSEMOTION:
-            self.hovered_node = self._get_node_at_pos(event.pos)
-        
-        # Mouse click - select node
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            clicked_node = self._get_node_at_pos(event.pos)
+        # Mouse button down - start dragging or click node
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            if event.button == 1:  # Left click
+                clicked_node = self._get_node_at_pos(event.pos)
+                
+                if clicked_node and clicked_node.available and self._is_node_reachable(clicked_node):
+                    # Click on available node
+                    self._select_node(clicked_node)
+                else:
+                    # Start dragging map
+                    self.is_dragging = True
+                    self.drag_start_pos = event.pos
+                    self.drag_start_offset = (self.camera_offset_x, self.camera_offset_y)
             
-            if clicked_node and clicked_node.available and self._is_node_reachable(clicked_node):
-                self._select_node(clicked_node)
+            elif event.button == 3:  # Right click - always allows dragging
+                self.is_dragging = True
+                self.drag_start_pos = event.pos
+                self.drag_start_offset = (self.camera_offset_x, self.camera_offset_y)
+        
+        # Mouse button up - stop dragging
+        elif event.type == pygame.MOUSEBUTTONUP:
+            if event.button in (1, 3):
+                self.is_dragging = False
+                self.drag_start_pos = None
+                self.drag_start_offset = None
+        
+        # Mouse motion - drag map or highlight nodes
+        elif event.type == pygame.MOUSEMOTION:
+            if self.is_dragging and self.drag_start_pos:
+                # Update camera offset based on drag
+                dx = event.pos[0] - self.drag_start_pos[0]
+                dy = event.pos[1] - self.drag_start_pos[1]
+                self.camera_offset_x = self.drag_start_offset[0] + dx
+                self.camera_offset_y = self.drag_start_offset[1] + dy
+                # Clamp to bounds
+                self._clamp_camera_offset()
+            else:
+                # Highlight nodes on hover
+                self.hovered_node = self._get_node_at_pos(event.pos)
+        
+        # Mouse wheel - zoom
+        elif event.type == pygame.MOUSEWHEEL:
+            # Store mouse position before zoom for zoom-to-cursor effect
+            mouse_pos = pygame.mouse.get_pos()
+            
+            # Calculate world position at mouse cursor before zoom
+            # world_pos = (screen_pos - camera_offset) / zoom
+            world_x_before = (mouse_pos[0] - self.camera_offset_x) / self.zoom_scale
+            world_y_before = (mouse_pos[1] - self.camera_offset_y) / self.zoom_scale
+            
+            # Update zoom
+            old_zoom = self.zoom_scale
+            if event.y > 0:  # Scroll up - zoom in
+                self.zoom_scale = min(self.max_zoom, self.zoom_scale + self.zoom_speed)
+            elif event.y < 0:  # Scroll down - zoom out
+                self.zoom_scale = max(self.min_zoom, self.zoom_scale - self.zoom_speed)
+            
+            # Adjust camera offset to keep the same world position under cursor
+            # screen_pos = world_pos * zoom + camera_offset
+            # camera_offset = screen_pos - world_pos * zoom
+            if self.zoom_scale != old_zoom:
+                self.camera_offset_x = mouse_pos[0] - world_x_before * self.zoom_scale
+                self.camera_offset_y = mouse_pos[1] - world_y_before * self.zoom_scale
+                
+                # Clamp to bounds
+                self._clamp_camera_offset()
         
         # Keyboard shortcuts
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_g:
                 # Generate new map (for testing)
                 self._generate_new_map()
+            elif event.key == pygame.K_r:
+                # Reset camera position and zoom, then center map
+                self.camera_offset_x = 0
+                self.camera_offset_y = 0
+                self.zoom_scale = 1.0
+                self._clamp_camera_offset()  # This will center the map
     
     def _get_node_at_pos(self, pos) -> Optional[MapNode]:
         """Get node at mouse position"""
         mx, my = pos
         
         for node in self.map_generator.nodes:
-            dx = node.x - mx
-            dy = node.y - my
+            # Apply camera offset and zoom to node position
+            node_screen_x = node.x * self.zoom_scale + self.camera_offset_x
+            node_screen_y = node.y * self.zoom_scale + self.camera_offset_y
+            
+            dx = node_screen_x - mx
+            dy = node_screen_y - my
             distance = math.sqrt(dx * dx + dy * dy)
             
-            if distance <= self.node_radius:
+            # Scale node radius with zoom
+            scaled_radius = self.node_radius * self.zoom_scale
+            
+            if distance <= scaled_radius:
                 return node
         
         return None
@@ -276,17 +433,34 @@ class MapState(GameState):
                     color = GRAY
                     width = 1
                 
+                # Apply camera offset and zoom
+                start_pos = (
+                    node.x * self.zoom_scale + self.camera_offset_x,
+                    node.y * self.zoom_scale + self.camera_offset_y
+                )
+                end_pos = (
+                    child.x * self.zoom_scale + self.camera_offset_x,
+                    child.y * self.zoom_scale + self.camera_offset_y
+                )
+                
+                # Scale line width with zoom
+                scaled_width = max(1, int(width * self.zoom_scale))
+                
                 pygame.draw.line(
                     screen,
                     color,
-                    (node.x, node.y),
-                    (child.x, child.y),
-                    width
+                    start_pos,
+                    end_pos,
+                    scaled_width
                 )
     
     def _render_nodes(self, screen):
         """Render all map nodes"""
         for node in self.map_generator.nodes:
+            # Apply camera offset and zoom
+            screen_x = int(node.x * self.zoom_scale + self.camera_offset_x)
+            screen_y = int(node.y * self.zoom_scale + self.camera_offset_y)
+            
             # Determine node color
             base_color = self.NODE_COLORS.get(node.type, WHITE)
             
@@ -301,8 +475,11 @@ class MapState(GameState):
                 # Gray out unavailable nodes
                 color = GRAY
             
+            # Scale node radius with zoom
+            scaled_radius = int(self.node_radius * self.zoom_scale)
+            
             # Draw node circle
-            pygame.draw.circle(screen, color, (node.x, node.y), self.node_radius)
+            pygame.draw.circle(screen, color, (screen_x, screen_y), scaled_radius)
             
             # Draw border
             border_color = WHITE
@@ -315,14 +492,19 @@ class MapState(GameState):
                 border_color = WHITE
                 border_width = 3
             
-            pygame.draw.circle(screen, border_color, (node.x, node.y), self.node_radius, border_width)
+            # Scale border width with zoom
+            scaled_border = max(1, int(border_width * self.zoom_scale))
+            
+            pygame.draw.circle(screen, border_color, (screen_x, screen_y), scaled_radius, scaled_border)
             
             # Draw icon/symbol for node type
-            self._render_node_icon(screen, node)
+            self._render_node_icon(screen, node, screen_x, screen_y)
     
-    def _render_node_icon(self, screen, node: MapNode):
+    def _render_node_icon(self, screen, node: MapNode, screen_x: int, screen_y: int):
         """Render icon/text on node"""
-        font = pygame.font.Font(None, 24)
+        # Scale font size with zoom
+        font_size = max(12, int(24 * self.zoom_scale))
+        font = pygame.font.Font(None, font_size)
         
         # Choose symbol based on type
         symbols = {
@@ -344,7 +526,7 @@ class MapState(GameState):
         
         symbol = text_map.get(node.type, "?")
         text = font.render(symbol, True, WHITE)
-        text_rect = text.get_rect(center=(node.x, node.y))
+        text_rect = text.get_rect(center=(screen_x, screen_y))
         screen.blit(text, text_rect)
     
     def _render_progress_panel(self, screen):
@@ -424,6 +606,11 @@ class MapState(GameState):
             desc = descriptions.get(display_node.type, "Unknown node type")
             desc_text = font_text.render(desc, True, WHITE)
             screen.blit(desc_text, (x, y + 65))
+            
+            # Show zoom level
+            zoom_text = f"Zoom: {int(self.zoom_scale * 100)}%"
+            zoom_render = font_text.render(zoom_text, True, GRAY)
+            screen.blit(zoom_render, (x, y + 95))
         else:
             # Instructions
             title = font_title.render("SELECT A PATH", True, GOLD)
@@ -432,3 +619,13 @@ class MapState(GameState):
             inst = "Click on an available node to progress through the map"
             inst_text = font_text.render(inst, True, WHITE)
             screen.blit(inst_text, (x, y + 35))
+            
+            # Drag and zoom instructions
+            drag_inst = "Left/Right-click & drag to move | Scroll to zoom | Press R to reset"
+            drag_text = font_text.render(drag_inst, True, GRAY)
+            screen.blit(drag_text, (x, y + 65))
+            
+            # Show zoom level
+            zoom_text = f"Zoom: {int(self.zoom_scale * 100)}%"
+            zoom_render = font_text.render(zoom_text, True, GRAY)
+            screen.blit(zoom_render, (x, y + 95))
