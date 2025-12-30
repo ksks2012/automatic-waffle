@@ -36,6 +36,7 @@ class GamePlayState(GameState):
         self.unit_info_panel = None
         self.combat_log_panel = None
         self.end_turn_button = None
+        self.quick_win_button = None
         self.menu_button = None
         
         # Interaction state
@@ -94,6 +95,16 @@ class GamePlayState(GameState):
             BUTTON_HEIGHT,
             "End Turn",
             self._on_end_turn
+        )
+        
+        # Quick win button (bottom right, above end turn) - for testing
+        self.quick_win_button = Button(
+            SCREEN_WIDTH - PANEL_WIDTH - PANEL_PADDING,
+            SCREEN_HEIGHT - PANEL_PADDING - BUTTON_HEIGHT * 2 - 10,
+            PANEL_WIDTH,
+            BUTTON_HEIGHT,
+            "Quick Win (Test)",
+            self._on_quick_win
         )
         
         # Menu button (top right, below unit info)
@@ -165,6 +176,17 @@ class GamePlayState(GameState):
             self.turn_system.next_turn()
             self.ai_turn_timer = 0
     
+    def _on_quick_win(self):
+        """Quick win for testing - kill all enemy units"""
+        print("Quick Win activated!")
+        # Kill all enemy units
+        for unit in self.combat_manager.units[:]:  # Use slice to avoid modifying list during iteration
+            if unit.unit_type == UnitType.ENEMY:
+                unit.hp = 0
+        
+        # Check battle status
+        self._check_battle_over()
+    
     def _on_back_to_menu(self):
         """Back to menu callback"""
         from game.constants import STATE_MENU
@@ -197,6 +219,7 @@ class GamePlayState(GameState):
         """Handle input events"""
         # Handle UI buttons
         self.end_turn_button.handle_event(event)
+        self.quick_win_button.handle_event(event)
         self.menu_button.handle_event(event)
         
         # Only handle game events during player turn
@@ -301,7 +324,18 @@ class GamePlayState(GameState):
         is_over, winner = self.combat_manager.is_battle_over()
         if is_over:
             print(f"Battle over! Winner: {winner}")
-            # TODO: Transition to game over state
+            if winner == "player":
+                # Victory - return to map
+                from game.constants import STATE_MAP
+                print("Victory! Returning to map...")
+                # Add a small delay before transition
+                import time
+                time.sleep(1)
+                self.state_manager.change_state(STATE_MAP)
+            else:
+                # Defeat - game over
+                print("Defeat! Game Over")
+                # TODO: Transition to game over state
     
     def render(self, screen):
         """Render game"""
@@ -319,6 +353,7 @@ class GamePlayState(GameState):
         # Render buttons
         if self.turn_system.is_player_turn():
             self.end_turn_button.render(screen)
+        self.quick_win_button.render(screen)  # Always visible for testing
         self.menu_button.render(screen)
     
     def _render_combat(self, screen):
